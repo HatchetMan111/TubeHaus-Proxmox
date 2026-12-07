@@ -1,0 +1,66 @@
+# TubeHaus im LXC – der „Home"-Stack von biolend83/tubehaus
+# (deploy/docker-compose.home.yml) plus bgutil, den PO-Token-Dienst für
+# Live-Streams, so wie ihn die offizielle docker-compose.yml mitbringt.
+#
+# Bewusst OHNE Cloudflare WARP: WARP braucht NET_ADMIN und /dev/net/tun und ist
+# im unprivilegierten LXC wackelig. Auf einem Heimanschluss fragt TubeHaus
+# YouTube direkt (HT_WARP=0). Wer den YouTube-Traffic woanders raus haben will:
+# TUBEHAUS_PROXY=host:port (Installer-Flag --proxy).
+#
+# Alle Werte kommen aus /opt/tubehaus/.env (Installer schreibt sie, sync-url.sh
+# hält TUBEHAUS_URL auf der CT-IP).
+name: tubehaus
+
+services:
+  # Das Front door: Caddy + die TubeHaus-Web-App in einem Image, ein Port (8080).
+  web:
+    image: ghcr.io/biolend83/tubehaus-web:${TUBEHAUS_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${TUBEHAUS_BIND:-0.0.0.0}:${TUBEHAUS_PORT:-8080}:8080"
+    environment:
+      # auto = der TubeHaus-Server entscheidet (Einrichtung im Browser: allein,
+      # Familie mit Konten, öffentlich, ohne Anmeldung)
+      TUBEHAUS_AUTH: ${TUBEHAUS_AUTH:-auto}
+      TUBEHAUS_SERVER: tubehaus:3010
+    depends_on:
+      - tubehaus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/p/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  # Der TubeHaus-Server: YouTube-Engine, geteilte Bibliothek, Live-Captions,
+  # Offline-Speicher. Nur im Compose-Netz erreichbar, kein Host-Port.
+  tubehaus:
+    image: ghcr.io/biolend83/tubehaus:${TUBEHAUS_IMAGE_TAG:-latest}
+    init: true
+    restart: unless-stopped
+    environment:
+      HT_WARP: "0"
+      HT_PROXY: ${TUBEHAUS_PROXY:-}
+      HT_PUBLIC_URL: ${TUBEHAUS_URL:-}
+      HT_SUB_LANG: ${TUBEHAUS_SUB_LANG:-}
+      # leer = der Server entscheidet (Einrichtung im Browser); none/basic/
+      # accounts in der .env fixiert den Wert und gewinnt über die Seite
+      TUBEHAUS_AUTH: ${TUBEHAUS_AUTH:-}
+    volumes:
+      - tubehaus-data:/data
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3010/api/p/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+  # PO-Tokens für yt-dlp (Live-Streams). Teilt den Netz-Namespace des Servers,
+  # yt-dlp findet ihn auf 127.0.0.1:4416.
+  bgutil:
+    image: brainicism/bgutil-ytdlp-pot-provider:${BGUTIL_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    network_mode: "service:tubehaus"
+
+volumes:
+  tubehaus-data:

@@ -1,0 +1,27 @@
+[Unit]
+Description=TubeHaus Control – Status-API fuer das Dashboard (nur Loopback, nginx voran)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+User=tubehaus-control
+Group=docker
+WorkingDirectory=/opt/tubehaus-control
+Environment=TH_LISTEN=127.0.0.1:3011
+Environment=HOME=/var/lib/tubehaus-control
+EnvironmentFile=-/etc/tubehaus/control.env
+ExecStart=/usr/bin/python3 /opt/tubehaus-control/tubehaus_control.py
+Restart=always
+RestartSec=5
+
+# Nur lesen: der Dienst fragt Docker ab (docker ps/inspect/logs/exec), legt
+# selbst aber nichts an und darf keine Rechte erhöhen.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+StateDirectory=tubehaus-control
+
+[Install]
+WantedBy=multi-user.target

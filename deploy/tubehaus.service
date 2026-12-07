@@ -1,0 +1,21 @@
+[Unit]
+Description=TubeHaus (privater YouTube-Client, Docker-Compose-Stack)
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/tubehaus
+# Startet den Stack, wartet auf Bereitschaft und bewacht ihn danach (siehe
+# stack-run.sh). Endet der Wächter, startet systemd die Unit neu.
+ExecStartPre=/opt/tubehaus/sync-url.sh
+ExecStart=/opt/tubehaus/stack-run.sh
+ExecStop=/usr/bin/docker compose -f /opt/tubehaus/docker-compose.yml stop
+Restart=always
+RestartSec=15
+TimeoutStartSec=600
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

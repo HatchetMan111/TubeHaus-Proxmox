@@ -1,0 +1,8 @@
+dashboard/node_modules/
+dashboard/.vite/
+__pycache__/
+*.pyc
+*.log
+# dist wird committet (MegaRepo-Root ignoriert dist/ pauschal)
+!dashboard/dist/
+!dashboard/dist/**
