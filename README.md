@@ -120,16 +120,15 @@ bash harness/run.sh          # Installer-Harness (Mock-PVE)
 
 Der Installer-Harness fährt den Installer End-to-End gegen eine gemockte
 Proxmox-Umgebung (Fakebin `pct`/`pveam`/`pvesm`/`curl`/`docker`/`systemctl`,
-`unshare -rm` für root). Die Kernpfade sind grün: Happy-Path-Installation,
-Update, Status, Uninstall, Einzeiler-Form, Debug-Modus, `sync-url.sh`,
-`stack-run.sh`.
+`unshare -rm` für root). **149/149 Assertions grün** – inklusive der
+Fehlerpfade (Archiv-Download, Pull, Compose-Config, fehlschlagender Service,
+Health-Timeout, `nginx -t`, „kein Proxmox"), aller Optionen und
+`sync-url.sh`/`stack-run.sh`.
 
 ## Bekannte Einschränkungen
 
 - Der **echte Reboot-Test** (CT neu starten, Web-UI wieder erreichbar) muss auf
   dem Proxmox-Host durch den Nutzer erfolgen – der Agent hat keinen SSH-Zugang.
-- Einzelne Harness-Fehlerpfade (Fehlermeldungs-Assertions für Archiv-/Pull-/
-  Compose-Fehler) sind noch nicht grün; die Installer-Logik selbst ist es.
 - TubeHaus braucht für Live-Streams gelegentlich WARP (Cloudflare); auf einem
   Heimanschluss läuft es ohne. YouTube kann „Bot"-Prüfungen zeigen – das ist
   upstream-bekannt und kein Installer-Problem.
