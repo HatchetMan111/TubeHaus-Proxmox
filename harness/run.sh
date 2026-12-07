@@ -520,6 +520,16 @@ if [[ -n "${MKROOT:-}" ]]; then
 else
     [[ -f "$HS/host_curl_fail" ]] && code="000"
 fi
+# ECHTES Caddy-Verhalten für "/": ohne `Accept: text/html` liefert der
+# @page-Matcher kein index.html, die Anfrage fällt an den API-Proxy und
+# antwortet mit 404. Genau daran scheiterte der Live-Lauf (2026-12-07) –
+# der Mock bildet das immer nach, damit die Prüfung nie wieder zu lasch wird.
+if [[ "$url" == *":8080/" || "$url" == *":8080" ]]; then
+    case " $* " in
+        *"text/html"*) : ;;   # Browser-Accept -> index.html (200)
+        *) code="404" ;;      # ohne Accept -> Caddy-API-Fallback
+    esac
+fi
 # -w '%{http_code}' (Status-Checks): NUR die Zahl ausgeben, kein Body
 if [[ "$*" == *"-w"* ]]; then
     echo "$code"
@@ -1004,6 +1014,22 @@ touch "$HS/health_down"
 run_case timeout 60 "$MK/mock-runner.sh"
 assert_exit 1 "$LAST_RC"
 assert_out "TubeHaus-Server antwortet nicht"
+
+# Regression 2026-12-07 (Live-Lauf CT 121): Der Stack war komplett healthy,
+# aber "/" ohne Accept: text/html liefert bei Caddy 404 -> Installation brach
+# ab. Der Root-Check MUSS mit Browser-Header laufen; sonst ist er rot.
+t "Root-Check braucht Browser-Accept ( Caddy liefert sonst 404 )"
+reset_state
+# Direkt gegen den Mock: ohne Header 404, mit Header 200
+no_hdr=$(env HARNESS_STATE="$HS" MKROOT="$MOCKROOT" "$MK/mock-curl" -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8080/" 2>/dev/null)
+hdr=$(env HARNESS_STATE="$HS" MKROOT="$MOCKROOT" "$MK/mock-curl" -s -o /dev/null -w '%{http_code}' -H 'Accept: text/html' "http://127.0.0.1:8080/" 2>/dev/null)
+if [[ "$no_hdr" == "404" ]]; then pass "ohne Accept -> 404 (Caddy-Verhalten nachgebildet)"
+else fail "ohne Accept -> 404 (Caddy-Verhalten nachgebildet)" "got=$no_hdr"; fi
+if [[ "$hdr" == "200" ]]; then pass "mit Accept -> 200"
+else fail "mit Accept -> 200" "got=$hdr"; fi
+# Und der Installer selbst muss den Browser-Header senden:
+grep -qF 'ACCEPT_HTML' "$SCRIPT" && pass "Installer nutzt ACCEPT_HTML" \
+    || fail "Installer nutzt ACCEPT_HTML" "Variable fehlt im Skript"
 
 t "nginx -t scheitert"
 reset_state

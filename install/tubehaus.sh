@@ -78,6 +78,12 @@ LOG_FILE="/tmp/${APP_NAME}-installer-$(date +%Y%m%d-%H%M%S).log"
 # hinter dem schließenden Anführungszeichen; der Installer erkennt sie via $0-Fallback)
 # shellcheck disable=SC2016  # Absicht: Literal, das zum Ausgeben gedacht ist
 ONE_LINER='bash -c "$(wget -qLO - https://raw.githubusercontent.com/HatchetMan111/TubeHaus-Proxmox/main/install/tubehaus.sh)"'
+# Caddy liefert "/" nur als index.html, wenn der Request wie ein Browser
+# `Accept: text/html` schickt (Upstream-Caddyfile, @page-Matcher). Ohne Header
+# geht "/" an den API-Proxy und antwortet nicht mit 2xx. Gilt für Host- und
+# In-Container-Prüfungen (das Inner-Script setzt sie ebenfalls).
+BROWSER_UA="Mozilla/5.0 (X11; Linux x86_64) TubeHaus-Installer"
+ACCEPT_HTML='Accept: text/html,application/xhtml+xml'
 
 # ── Farben & Logging ───────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
@@ -595,6 +601,9 @@ write_inner_script() {
 # =============================================================================
 # shellcheck disable=SC1111  # deutsche Anführungszeichen („…“) sind Absicht
 set -Eeuo pipefail
+# Browser-Header für die UI-Prüfung (sonst liefert Caddy "/" kein index.html)
+BROWSER_UA="Mozilla/5.0 (X11; Linux x86_64) TubeHaus-Installer"
+ACCEPT_HTML='Accept: text/html,application/xhtml+xml'
 trap 'echo "✘ Setup-Fehler: exit $? in Zeile $LINENO: $BASH_COMMAND" >&2' ERR
 export DEBIAN_FRONTEND=noninteractive
 export LC_ALL=C   # verhindert perl/locale-Warnungen im frischen Debian-CT
@@ -840,10 +849,15 @@ if [[ "$WITH_CONTROL" == "1" ]]; then
 fi
 
 # ── Warten auf Bereitschaft ────────────────────────────────────────────────
+# Caddy liefert "/" NUR als index.html aus, wenn der Request wie ein Browser
+# `Accept: text/html` schickt (siehe Upstream-Caddyfile @page-Matcher). Ohne
+# Header fällt "/" an den API-Proxy und antwortet nicht mit 2xx – der Stack ist
+# dabei längst gesund. Darum prüfen wir mit Browser-Header.
 wait_http() { # URL VERSUCHE PAUSE_S – 2xx/3xx nötig (zählt Versuche statt Uhrzeit)
     local url="$1" tries="$2" pause="$3" i="" code
     for (( i=0; i<tries; i++ )); do
-        code=$(curl -s -o /dev/null --max-time 4 -L -w '%{http_code}' "$url" || true)
+        code=$(curl -s -o /dev/null --max-time 4 -L -w '%{http_code}' \
+               -H "$ACCEPT_HTML" -A "$BROWSER_UA" "$url" || true)
         if [[ "$code" =~ ^[23][0-9][0-9]$ ]]; then
             return 0
         fi
@@ -862,7 +876,7 @@ if ! curl -fsS --max-time 5 "http://127.0.0.1:${UI_PORT}/api/p/health" 2>/dev/nu
     die "Health-Endpunkt liefert kein ok=true.\n  Debug: curl -s http://127.0.0.1:${UI_PORT}/api/p/health"
 fi
 if ! wait_http "http://127.0.0.1:${UI_PORT}/" 20 3; then
-    die "TubeHaus-Web-UI antwortet nicht auf /.\n  Debug: curl -sI http://127.0.0.1:${UI_PORT}/ && docker compose -f $COMPOSE_FILE logs --tail 40 web"
+    die "TubeHaus-Web-UI antwortet nicht auf / (auch mit Browser-Accept-Header).\n  Debug: curl -sI -H 'Accept: text/html' http://127.0.0.1:${UI_PORT}/ && docker compose -f $COMPOSE_FILE logs --tail 40 web"
 fi
 ok "TubeHaus antwortet (Health + Web-UI auf Port ${UI_PORT})"
 if [[ "$WITH_CONTROL" == "1" ]]; then
@@ -966,11 +980,13 @@ verify_installation() {
     done
 
     # Web-UI + Health im CT? (Grube: curl -w gibt bei Verbindungsfehler bereits
-    # 000 aus – NIE zusätzlich || echo 000 anhängen, sonst falsch-positiv.)
+    # 000 aus – NIE zusätzlich || echo 000 anhängen, sonst falsch-positiv.
+    # Accept: text/html ist Pflicht, sonst liefert Caddy für "/" kein index.html.)
     tries=0
     code="000"
     while true; do
         code=$(pct exec "$ct_id" -- curl -s -o /dev/null --max-time 4 -L -w '%{http_code}' \
+               -H "$ACCEPT_HTML" -A "$BROWSER_UA" \
                "http://127.0.0.1:${UI_PORT}/" || true)
         if [[ "$code" =~ ^[2][0-9][0-9]$ ]]; then
             ok "Web-UI antwortet im Container (HTTP ${code} auf Port ${UI_PORT})"
@@ -1398,7 +1414,9 @@ do_status() {
     local ip code=""
     ip=$(get_ct_ip "$ct_id")
     if [[ -n "$ip" ]]; then
-        code=$(curl -s -o /dev/null -L -w '%{http_code}' --max-time 5 "http://${ip}:${UI_PORT}/" || true)
+        # Accept: text/html – sonst liefert Caddy für "/" kein index.html (404)
+        code=$(curl -s -o /dev/null -L -w '%{http_code}' --max-time 5 \
+               -H "$ACCEPT_HTML" -A "$BROWSER_UA" "http://${ip}:${UI_PORT}/" || true)
         if [[ "$code" =~ ^[2][0-9][0-9]$ ]]; then
             ok "Web-UI:     http://${ip}:${UI_PORT}  (HTTP ${code})"
         else
